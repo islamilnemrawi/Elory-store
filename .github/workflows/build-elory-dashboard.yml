@@ -373,6 +373,15 @@ jobs:
           python3 -m py_compile dashboard-android/scripts/apply-phase2-group-a.py
           python3 dashboard-android/scripts/apply-phase2-group-a.py
 
+      - name: Apply approved Phase 2 group B fixes (CSV import and phone formatting)
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+        run: |
+          set -Eeuo pipefail
+          python3 -m py_compile dashboard-android/scripts/apply-phase2-group-b.py
+          python3 dashboard-android/scripts/apply-phase2-group-b.py
+
       - name: Export patched source archive for review
         shell: bash
         run: |
