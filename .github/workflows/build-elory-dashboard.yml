@@ -431,16 +431,23 @@ jobs:
 
           cp .env.example .env
 
+          # Firebase Android client configuration is supplied as a private Actions secret.
+          # Without it the project still compiles, but FCM registration stays safely disabled.
           if [[ -n "${ELORY_GOOGLE_SERVICES_JSON:-}" ]]; then
             umask 077
             printf '%s' "$ELORY_GOOGLE_SERVICES_JSON" > app/google-services.json
             python3 - <<'PYFIREBASE'
           import json
           from pathlib import Path
+
           config = json.loads(Path("app/google-services.json").read_text(encoding="utf-8"))
           project_id = config.get("project_info", {}).get("project_id")
           clients = config.get("client", [])
-          matching = [client for client in clients if client.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.pinky.dashboard"]
+          matching = [
+              client for client in clients
+              if client.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              == "com.pinky.dashboard"
+          ]
           if not project_id or not matching:
               raise SystemExit("ELORY_GOOGLE_SERVICES_JSON must be for package com.pinky.dashboard.")
           print("Firebase Android config validated for com.pinky.dashboard.")
@@ -452,6 +459,7 @@ jobs:
           python3 - <<'PYENV'
           import os
           from pathlib import Path
+
           env_file = Path('.env')
           lines = env_file.read_text().splitlines()
           api_key = os.environ.get('GEMINI_API_KEY', '')
@@ -460,6 +468,8 @@ jobs:
           env_file.write_text('\n'.join(lines) + '\n')
           PYENV
 
+          # Use one persistent signing key for every debug APK. A fresh CI-generated
+          # key breaks Android in-place upgrades because each run gets a new certificate.
           if [[ -z "${ELORY_DASHBOARD_DEBUG_KEYSTORE_BASE64:-}" ]]; then
             echo "::error::Missing ELORY_DASHBOARD_DEBUG_KEYSTORE_BASE64 repository secret."
             exit 1
@@ -467,7 +477,8 @@ jobs:
           umask 077
           printf '%s' "$ELORY_DASHBOARD_DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
           chmod 600 debug.keystore
-          keytool -list -keystore debug.keystore -storetype JKS -storepass android -alias androiddebugkey >/dev/null
+          keytool -list -keystore debug.keystore -storetype JKS \
+            -storepass android -alias androiddebugkey >/dev/null
           echo 'Persistent Elory dashboard signing key loaded and validated.'
 
       - name: Inspect Gemini BuildConfig configuration
@@ -492,26 +503,34 @@ jobs:
           python3 - <<'PYFIX'
           import os
           from pathlib import Path
+
           root = Path(os.environ["PROJECT_DIR"])
           gradle_file = root / "app/build.gradle.kts"
           source = gradle_file.read_text()
+
+          # The Secrets plugin cannot emit a valid Java String for an absent key.
+          # Exclude this property from the plugin and provide an explicit empty String.
           runner_line = '    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"'
-          field_line = r'    buildConfigField("String", "GEMINI_API_KEY", "\"\\"")'
+          field_line = r'    buildConfigField("String", "GEMINI_API_KEY", "\"\"")'
           if 'buildConfigField("String", "GEMINI_API_KEY"' not in source:
               if runner_line not in source:
                   raise SystemExit("Could not locate defaultConfig insertion point")
               source = source.replace(runner_line, runner_line + "\n" + field_line, 1)
+
           secrets_line = '  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")'
           gemini_ignore = '  ignoreList.add("GEMINI_API_KEY")'
           if gemini_ignore not in source:
               if secrets_line not in source:
                   raise SystemExit("Could not locate Secrets plugin ignoreList")
               source = source.replace(secrets_line, secrets_line + "\n" + gemini_ignore, 1)
+
           gradle_file.write_text(source)
           for env_file in (root / ".env", root / ".env.example"):
               if env_file.exists():
-                  lines = [line for line in env_file.read_text().splitlines() if not line.startswith("GEMINI_API_KEY=")]
+                  lines = [line for line in env_file.read_text().splitlines()
+                           if not line.startswith("GEMINI_API_KEY=")]
                   env_file.write_text("\n".join(lines) + "\n")
+
           print("Gemini key configured as an optional empty Java String.")
           PYFIX
           echo '--- Applied optional Gemini configuration ---'
@@ -574,6 +593,9 @@ jobs:
           POM_PATH="org/jetbrains/kotlin/kotlin-compiler-embeddable/2.2.10/kotlin-compiler-embeddable-2.2.10.pom"
           JAR_PATH="org/jetbrains/kotlin/kotlin-compiler-embeddable/2.2.10/kotlin-compiler-embeddable-2.2.10.jar"
           SELECTED_MIRROR=""
+
+          # Test metadata AND the 54 MB compiler JAR. A mirror that serves only one
+          # of them is not accepted.
           CANDIDATES=(
             "Google Americas|https://maven-central.storage-download.googleapis.com/maven2"
             "Google Europe|https://maven-central-eu.storage-download.googleapis.com/maven2"
@@ -581,13 +603,19 @@ jobs:
             "Aliyun Central|https://maven.aliyun.com/repository/central"
             "WSO2 Central|https://maven.wso2.org/nexus/content/repositories/central"
           )
+
           for candidate in "${CANDIDATES[@]}"; do
             LABEL="${candidate%%|*}"
             BASE="${candidate#*|}"
             echo "Preflighting $LABEL ($BASE)"
             rm -f "$RUNNER_TEMP/kotlin-compiler-preflight.pom" "$RUNNER_TEMP/kotlin-compiler-preflight.jar"
-            if curl --fail --location --silent --show-error --retry 1 --retry-all-errors --connect-timeout 15 --max-time 90 "$BASE/$POM_PATH" --output "$RUNNER_TEMP/kotlin-compiler-preflight.pom" \
-               && curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 240 "$BASE/$JAR_PATH" --output "$RUNNER_TEMP/kotlin-compiler-preflight.jar" \
+
+            if curl --fail --location --silent --show-error \
+                 --retry 1 --retry-all-errors --connect-timeout 15 --max-time 90 \
+                 "$BASE/$POM_PATH" --output "$RUNNER_TEMP/kotlin-compiler-preflight.pom" \
+               && curl --fail --location --silent --show-error \
+                 --retry 2 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 240 \
+                 "$BASE/$JAR_PATH" --output "$RUNNER_TEMP/kotlin-compiler-preflight.jar" \
                && [[ -s "$RUNNER_TEMP/kotlin-compiler-preflight.pom" ]] \
                && [[ "$(stat -c %s "$RUNNER_TEMP/kotlin-compiler-preflight.jar")" -gt 1000000 ]]; then
               SELECTED_MIRROR="$BASE"
@@ -595,49 +623,72 @@ jobs:
               ls -lh "$RUNNER_TEMP/kotlin-compiler-preflight.pom" "$RUNNER_TEMP/kotlin-compiler-preflight.jar"
               break
             fi
+
             echo "$LABEL did not pass both artifact checks; trying the next mirror."
           done
+
           if [[ -z "$SELECTED_MIRROR" ]]; then
             echo "No tested Maven mirror could serve both Kotlin compiler files."
             exit 1
           fi
+
           echo "KOTLIN_COMPILER_MIRROR=$SELECTED_MIRROR" >> "$GITHUB_ENV"
           echo "Selected Kotlin compiler mirror: $SELECTED_MIRROR"
+
           cat > "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" <<'GRADLE'
           def mirrorBase = System.getenv("KOTLIN_COMPILER_MIRROR")
           if (mirrorBase == null || mirrorBase.trim().isEmpty()) {
               throw new GradleException("KOTLIN_COMPILER_MIRROR was not exported by the preflight step.")
           }
+
           def installKotlinCompilerMirror = { repositoryHandler, label ->
               def existing = repositoryHandler.findByName("EloryKotlinCompilerMirror")
-              if (existing != null) repositoryHandler.remove(existing)
+              if (existing != null) {
+                  repositoryHandler.remove(existing)
+              }
+
               def mirror = repositoryHandler.maven {
                   name = "EloryKotlinCompilerMirror"
                   url = uri(mirrorBase)
-                  content { includeModule("org.jetbrains.kotlin", "kotlin-compiler-embeddable") }
+                  content {
+                      includeModule("org.jetbrains.kotlin", "kotlin-compiler-embeddable")
+                  }
               }
+
               repositoryHandler.remove(mirror)
               repositoryHandler.addFirst(mirror)
               println("[Elory build] Verified Kotlin compiler mirror installed first in " + label + ": " + mirrorBase)
           }
+
           def preferSettingsRepositories = false
+
           gradle.settingsEvaluated { settings ->
               def repositoriesMode = settings.dependencyResolutionManagement.repositoriesMode.get().toString()
-              preferSettingsRepositories = repositoriesMode.endsWith("PREFER_SETTINGS") || repositoriesMode.endsWith("FAIL_ON_PROJECT_REPOS")
-              installKotlinCompilerMirror(settings.dependencyResolutionManagement.repositories, "dependencyResolutionManagement")
+              preferSettingsRepositories = repositoriesMode.endsWith("PREFER_SETTINGS") ||
+                                           repositoriesMode.endsWith("FAIL_ON_PROJECT_REPOS")
+
+              installKotlinCompilerMirror(
+                  settings.dependencyResolutionManagement.repositories,
+                  "dependencyResolutionManagement"
+              )
               println("[Elory build] dependency repositories mode: " + repositoriesMode)
           }
+
           gradle.beforeProject { project ->
-              if (!preferSettingsRepositories) installKotlinCompilerMirror(project.repositories, project.path + " project repositories")
+              if (!preferSettingsRepositories) {
+                  installKotlinCompilerMirror(project.repositories, project.path + " project repositories")
+              }
               installKotlinCompilerMirror(project.buildscript.repositories, project.path + " buildscript repositories")
           }
           GRADLE
+          echo 'Verified Kotlin compiler metadata and JAR; Gradle mirror init script prepared.'
 
       - name: Verify Apache POI resolves a patched Commons Compress version
         shell: bash
         run: |
           set -Eeuo pipefail
-          OUTPUT="$(gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 -p "$PROJECT_DIR" :app:dependencyInsight --dependency commons-compress --configuration debugRuntimeClasspath)"
+          OUTPUT="$(gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 \
+            -p "$PROJECT_DIR" :app:dependencyInsight --dependency commons-compress --configuration debugRuntimeClasspath)"
           printf '%s\n' "$OUTPUT"
           if ! grep -Eq 'org\.apache\.commons:commons-compress:1\.(2[6-9]|[3-9][0-9])' <<< "$OUTPUT"; then
             echo "Expected Commons Compress >= 1.26.0 in debugRuntimeClasspath."
@@ -648,14 +699,15 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 -p "$PROJECT_DIR" :app:testDebugUnitTest
+          gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 \
+            -p "$PROJECT_DIR" :app:testDebugUnitTest
 
       - name: Run Android lint before packaging
-        id: android_lint
         shell: bash
         run: |
           set -Eeuo pipefail
-          gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 -p "$PROJECT_DIR" :app:lintDebug
+          gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 \
+            -p "$PROJECT_DIR" :app:lintDebug
 
       - name: Upload Android lint diagnostics
         if: always()
@@ -672,9 +724,11 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          # Retry transient repository/network failures (for example HTTP 502/504).
           for attempt in 1 2 3; do
             echo "Android build attempt $attempt/3"
-            if gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 -p "$PROJECT_DIR" :app:assembleDebug; then
+            if gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 \
+              -p "$PROJECT_DIR" :app:assembleDebug; then
               exit 0
             fi
             if [[ "$attempt" -lt 3 ]]; then
