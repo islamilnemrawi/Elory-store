@@ -399,7 +399,6 @@ jobs:
           python3 -m py_compile dashboard-android/scripts/apply-phase2-lint-repair.py
           python3 dashboard-android/scripts/apply-phase2-lint-repair.py
 
-
       - name: Export patched source archive for review
         shell: bash
         run: |
@@ -718,7 +717,6 @@ jobs:
             ${{ env.PROJECT_DIR }}/app/build/reports/lint-results-debug.xml
           if-no-files-found: warn
           retention-days: 7
-
 
       - name: Build Debug APK
         shell: bash
