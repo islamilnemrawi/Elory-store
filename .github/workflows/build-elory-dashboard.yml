@@ -399,6 +399,15 @@ jobs:
           python3 -m py_compile dashboard-android/scripts/apply-phase2-lint-repair.py
           python3 dashboard-android/scripts/apply-phase2-lint-repair.py
 
+      - name: Repair AndroidX Fragment dependency required by Activity Result API
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+        run: |
+          set -Eeuo pipefail
+          python3 -m py_compile dashboard-android/scripts/apply-phase2-fragment-lint-fix.py
+          python3 dashboard-android/scripts/apply-phase2-fragment-lint-fix.py
+
       - name: Export patched source archive for review
         shell: bash
         run: |
@@ -691,6 +700,18 @@ jobs:
           printf '%s\n' "$OUTPUT"
           if ! grep -Eq 'org\.apache\.commons:commons-compress:1\.(2[6-9]|[3-9][0-9])' <<< "$OUTPUT"; then
             echo "Expected Commons Compress >= 1.26.0 in debugRuntimeClasspath."
+            exit 1
+          fi
+
+      - name: Verify AndroidX Fragment dependency for Activity Result API
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          OUTPUT="$(gradle --no-daemon --no-configuration-cache --init-script "$RUNNER_TEMP/kotlin-compiler-mirror.init.gradle" --stacktrace --max-workers=2 \
+            -p "$PROJECT_DIR" :app:dependencyInsight --dependency androidx.fragment:fragment --configuration debugRuntimeClasspath)"
+          printf '%s\\n' "$OUTPUT"
+          if ! grep -Fq 'androidx.fragment:fragment:1.9.1' <<< "$OUTPUT"; then
+            echo "Expected androidx.fragment:fragment:1.9.1 in debugRuntimeClasspath."
             exit 1
           fi
 
