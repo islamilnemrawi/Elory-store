@@ -31,16 +31,16 @@ BEGIN
   -- Legacy generic "جديد" electronic-payment orders are unconfirmed; only the trusted
   -- payment callback's "جاري التحضير" transition may deduct their stock.
   INSERT INTO public.orders(id, status, payment_method, items)
-  VALUES ('10000000-0000-0000-0000-000000000009', 'جديد', 'vodafone_cash',
+  VALUES ('10000000-0000-0000-0000-000000000012', 'جديد', 'vodafone_cash',
     '[{"product_id":"00000000-0000-0000-0000-000000000001","quantity":1}]'::jsonb);
   SELECT stock INTO v_stock FROM public.products WHERE id='00000000-0000-0000-0000-000000000001';
   IF v_stock <> 10 THEN RAISE EXCEPTION 'Unconfirmed legacy online order deducted stock'; END IF;
   UPDATE public.orders SET status='جاري التحضير'
-   WHERE id='10000000-0000-0000-0000-000000000009';
+   WHERE id='10000000-0000-0000-0000-000000000012';
   SELECT stock INTO v_stock FROM public.products WHERE id='00000000-0000-0000-0000-000000000001';
   IF v_stock <> 9 THEN RAISE EXCEPTION 'Verified online payment did not deduct stock'; END IF;
   UPDATE public.orders SET status='ملغي'
-   WHERE id='10000000-0000-0000-0000-000000000009';
+   WHERE id='10000000-0000-0000-0000-000000000012';
   SELECT stock INTO v_stock FROM public.products WHERE id='00000000-0000-0000-0000-000000000001';
   IF v_stock <> 10 THEN RAISE EXCEPTION 'Online cancellation did not restore stock'; END IF;
 
@@ -180,9 +180,9 @@ BEGIN
   -- A public client cannot create a COD order in a privileged fulfillment state.
   -- The database forces the initial state, so inventory and Prime cannot activate early.
   INSERT INTO public.orders(id, status, payment_method, items)
-  VALUES ('10000000-0000-0000-0000-000000000009', 'تم التسليم', 'cash_on_delivery',
+  VALUES ('10000000-0000-0000-0000-000000000012', 'تم التسليم', 'cash_on_delivery',
     '[{"product_id":"00000000-0000-0000-0000-000000000001","quantity":1}]'::jsonb);
-  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000009')
+  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000012')
        IS DISTINCT FROM 'جاري التأكيد' THEN
     RAISE EXCEPTION 'COD insert accepted a client-supplied fulfillment status';
   END IF;
@@ -194,15 +194,15 @@ BEGIN
   -- Legacy COD aliases are normalized too; online payment states remain untouched.
   INSERT INTO public.orders(id, status, payment_method, items)
   VALUES
-    ('10000000-0000-0000-0000-000000000010', 'طلب جديد', 'cash',
+    ('10000000-0000-0000-0000-000000000013', 'طلب جديد', 'cash',
      '[{"product_id":"00000000-0000-0000-0000-000000000001","quantity":1}]'::jsonb),
-    ('10000000-0000-0000-0000-000000000011', 'جاري الدفع', 'card',
+    ('10000000-0000-0000-0000-000000000014', 'جاري الدفع', 'card',
      '[{"product_id":"00000000-0000-0000-0000-000000000001","quantity":1}]'::jsonb);
-  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000010')
+  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000013')
        IS DISTINCT FROM 'جاري التأكيد' THEN
     RAISE EXCEPTION 'Legacy COD alias did not enter confirmation state';
   END IF;
-  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000011')
+  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000014')
        IS DISTINCT FROM 'جاري الدفع' THEN
     RAISE EXCEPTION 'COD guard changed an online payment state';
   END IF;
