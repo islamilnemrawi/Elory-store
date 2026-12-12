@@ -177,6 +177,36 @@ BEGIN
     RAISE EXCEPTION 'Customer order v2 RPC redaction contract failed';
   END IF;
 
+  -- A public client cannot create a COD order in a privileged fulfillment state.
+  -- The database forces the initial state, so inventory and Prime cannot activate early.
+  INSERT INTO public.orders(id, status, payment_method, items)
+  VALUES ('10000000-0000-0000-0000-000000000009', 'تم التسليم', 'cash_on_delivery',
+    '[{"product_id":"00000000-0000-0000-0000-000000000001","quantity":1}]'::jsonb);
+  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000009')
+       IS DISTINCT FROM 'جاري التأكيد' THEN
+    RAISE EXCEPTION 'COD insert accepted a client-supplied fulfillment status';
+  END IF;
+  SELECT stock INTO v_stock FROM public.products WHERE id='00000000-0000-0000-0000-000000000001';
+  IF v_stock <> 10 THEN
+    RAISE EXCEPTION 'Forged COD fulfillment status deducted inventory';
+  END IF;
+
+  -- Legacy COD aliases are normalized too; online payment states remain untouched.
+  INSERT INTO public.orders(id, status, payment_method, items)
+  VALUES
+    ('10000000-0000-0000-0000-000000000010', 'طلب جديد', 'cash',
+     '[{"product_id":"00000000-0000-0000-0000-000000000001","quantity":1}]'::jsonb),
+    ('10000000-0000-0000-0000-000000000011', 'جاري الدفع', 'card',
+     '[{"product_id":"00000000-0000-0000-0000-000000000001","quantity":1}]'::jsonb);
+  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000010')
+       IS DISTINCT FROM 'جاري التأكيد' THEN
+    RAISE EXCEPTION 'Legacy COD alias did not enter confirmation state';
+  END IF;
+  IF (SELECT status FROM public.orders WHERE id='10000000-0000-0000-0000-000000000011')
+       IS DISTINCT FROM 'جاري الدفع' THEN
+    RAISE EXCEPTION 'COD guard changed an online payment state';
+  END IF;
+
   RAISE NOTICE 'Elory inventory lifecycle and customer privacy integration tests passed.';
 END;
 $test$;
