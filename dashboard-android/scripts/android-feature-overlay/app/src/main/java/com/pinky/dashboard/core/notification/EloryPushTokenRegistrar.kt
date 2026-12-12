@@ -70,6 +70,41 @@ object EloryPushTokenRegistrar {
         }
     }
 
+    suspend fun unregisterCurrentToken(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val userId = SupabaseClient.userId?.takeIf { it.isNotBlank() }
+            ?: return@withContext false
+        if (!SupabaseClient.isAuthenticated) return@withContext false
+        if (SupabaseClient.accessToken.isNullOrBlank() && !SupabaseClient.performTokenRefresh()) {
+            return@withContext false
+        }
+
+        val token = try {
+            FirebaseMessaging.getInstance().token.awaitResult()
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not obtain the current FCM token for logout cleanup: " + error.javaClass.simpleName)
+            return@withContext false
+        }
+        if (token.isBlank() || token.length < 20) return@withContext false
+
+        try {
+            val response = SupabaseClient.service.unregisterDashboardPushDevice("eq.$token")
+            if (!response.isSuccessful) {
+                Log.w(TAG, "Supabase rejected FCM token unregistration (HTTP " + response.code() + ").")
+                return@withContext false
+            }
+
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_USER_ID, null) == userId) {
+                prefs.edit().remove(KEY_TOKEN_HASH).remove(KEY_USER_ID).apply()
+            }
+            Log.i(TAG, "FCM token unregistered before the dashboard session was cleared.")
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "FCM token unregistration failed: " + error.javaClass.simpleName)
+            false
+        }
+    }
+
     private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { continuation ->
         addOnSuccessListener { value -> if (continuation.isActive) continuation.resume(value) }
         addOnFailureListener { error -> if (continuation.isActive) continuation.resumeWithException(error) }
