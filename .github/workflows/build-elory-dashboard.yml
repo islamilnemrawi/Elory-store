@@ -364,6 +364,15 @@ jobs:
               print("PASS:", label)
           PY
 
+      - name: Apply approved Phase 2 group A fixes (payment, auth, privacy, sync)
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+        run: |
+          set -Eeuo pipefail
+          python3 -m py_compile dashboard-android/scripts/apply-phase2-group-a.py
+          python3 dashboard-android/scripts/apply-phase2-group-a.py
+
       - name: Export patched source archive for review
         shell: bash
         run: |
