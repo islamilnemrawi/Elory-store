@@ -6,6 +6,7 @@ on:
       - "fix/**"
     paths:
       - "supabase/migrations/20261124130000_elory_order_inventory_and_customer_privacy.sql"
+      - "supabase/migrations/20261212100000_enforce_cod_order_initial_status.sql"
       - "supabase/tests/order_inventory_and_customer_privacy.sql"
       - "supabase/tests/order_inventory_fixture.sql"
       - "supabase/functions/admin-create-staff/index.ts"
@@ -14,6 +15,7 @@ on:
   pull_request:
     paths:
       - "supabase/migrations/20261124130000_elory_order_inventory_and_customer_privacy.sql"
+      - "supabase/migrations/20261212100000_enforce_cod_order_initial_status.sql"
       - "supabase/tests/order_inventory_and_customer_privacy.sql"
       - "supabase/tests/order_inventory_fixture.sql"
       - "supabase/functions/admin-create-staff/index.ts"
@@ -48,6 +50,10 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql "postgresql://postgres@localhost:5432/elory_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20261124130000_elory_order_inventory_and_customer_privacy.sql
+      - name: Apply COD initial-status guard to disposable PostgreSQL
+        env:
+          PGPASSWORD: postgres
+        run: psql "postgresql://postgres@localhost:5432/elory_test" -v ON_ERROR_STOP=1 -f supabase/migrations/20261212100000_enforce_cod_order_initial_status.sql
       - name: Run inventory lifecycle and privacy integration tests
         env:
           PGPASSWORD: postgres
@@ -66,6 +72,7 @@ jobs:
 
           migration = Path("supabase/migrations/20261124130000_elory_order_inventory_and_customer_privacy.sql").read_text(encoding="utf-8")
           tests = Path("supabase/tests/order_inventory_and_customer_privacy.sql").read_text(encoding="utf-8")
+          cod_migration = Path("supabase/migrations/20261212100000_enforce_cod_order_initial_status.sql").read_text(encoding="utf-8")
           fixture = Path("supabase/tests/order_inventory_fixture.sql").read_text(encoding="utf-8")
 
           required_migration_fragments = [
@@ -88,6 +95,17 @@ jobs:
           ]
           for fragment in required_migration_fragments:
               assert fragment in migration, f"Migration is missing required safety behavior: {fragment}"
+
+          required_cod_fragments = [
+              "private.enforce_cod_order_initial_status()",
+              "NEW.status := 'جاري التأكيد'",
+              "BEFORE INSERT ON public.orders",
+              "'cash_on_delivery'",
+              "'الدفع عند الاستلام'",
+              "REVOKE ALL ON FUNCTION private.enforce_cod_order_initial_status()",
+          ]
+          for fragment in required_cod_fragments:
+              assert fragment in cod_migration, f"COD initial-status guard is missing: {fragment}"
 
           required_test_fragments = [
               "Pending/failed orders changed stock",
