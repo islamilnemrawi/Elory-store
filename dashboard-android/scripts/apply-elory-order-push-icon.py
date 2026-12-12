@@ -86,6 +86,50 @@ replace_once(
 )
 
 replace_once(
+    "app/src/main/java/com/pinky/dashboard/data/remote/SupabaseClient.kt",
+    '''    suspend fun registerDashboardPushDevice(
+        @Body request: SupabasePushDeviceRegistrationRequest
+    ): Response<SupabasePushDeviceRegistrationResult>
+''',
+    '''    suspend fun registerDashboardPushDevice(
+        @Body request: SupabasePushDeviceRegistrationRequest
+    ): Response<SupabasePushDeviceRegistrationResult>
+
+    // RLS limits this delete to the currently authenticated user's own device token.
+    @DELETE("rest/v1/dashboard_push_devices")
+    suspend fun unregisterDashboardPushDevice(
+        @Query("token") tokenFilter: String
+    ): Response<Unit>
+''',
+    "add authenticated FCM token unregistration API"
+)
+
+replace_once(
+    "app/src/main/java/com/pinky/dashboard/data/repository/RepositoriesImpl.kt",
+    '''    override suspend fun logout() {
+        clearLocalSession()
+        android.util.Log.i("EloryAuth", "User logged out")
+    }''',
+    '''    override suspend fun logout() {
+        // Remove this device's FCM token while the current Supabase JWT is still available.
+        try {
+            val unregistered = com.pinky.dashboard.core.notification.EloryPushTokenRegistrar
+                .unregisterCurrentToken(context)
+            if (!unregistered) {
+                android.util.Log.w("EloryPush", "FCM token cleanup did not complete before logout.")
+            }
+        } catch (error: Exception) {
+            android.util.Log.w("EloryPush", "FCM token cleanup failed during logout: " + error.javaClass.simpleName)
+        }
+
+        // Logout must remain available even when push cleanup fails or the device is offline.
+        clearLocalSession()
+        android.util.Log.i("EloryAuth", "User logged out")
+    }''',
+    "unregister FCM token before clearing authenticated session"
+)
+
+replace_once(
     "app/src/main/java/com/pinky/dashboard/ui/PinkyViewModel.kt",
     "import com.pinky.dashboard.core.sync.OrderSyncManager\n",
     "import com.pinky.dashboard.core.sync.OrderSyncManager\nimport com.pinky.dashboard.core.notification.EloryPushTokenRegistrar\n",
@@ -267,4 +311,19 @@ for marker in ('message.data["title"]', 'message.data["body"]', 'message.data["t
     if marker not in service_source:
         raise SystemExit("FCM data-only notification handling is missing: " + marker)
 
-print("PASS: real FCM registration/receiver, data-only new-order notification handling, default-sound channel, permission, and branded Elory launcher.")
+registrar_source = required_sources[0].read_text(encoding="utf-8")
+if "suspend fun unregisterCurrentToken(context: Context): Boolean" not in registrar_source:
+    raise SystemExit("FCM logout cleanup is missing from the token registrar.")
+api_source = (PROJECT / "app/src/main/java/com/pinky/dashboard/data/remote/SupabaseClient.kt").read_text(encoding="utf-8")
+if '@DELETE("rest/v1/dashboard_push_devices")' not in api_source or '@Query("token") tokenFilter: String' not in api_source:
+    raise SystemExit("Authenticated FCM token DELETE API is missing.")
+auth_source = (PROJECT / "app/src/main/java/com/pinky/dashboard/data/repository/RepositoriesImpl.kt").read_text(encoding="utf-8")
+logout_start = auth_source.find("override suspend fun logout()")
+logout_end = auth_source.find("\n    }", logout_start)
+logout_block = auth_source[logout_start:logout_end] if logout_start >= 0 and logout_end > logout_start else ""
+unregister_at = logout_block.find("unregisterCurrentToken(context)")
+clear_at = logout_block.find("clearLocalSession()")
+if unregister_at < 0 or clear_at < 0 or unregister_at > clear_at:
+    raise SystemExit("FCM token must be unregistered before clearing the Supabase session.")
+
+print("PASS: real FCM registration/receiver, authenticated logout token removal, data-only new-order notification handling, default-sound channel, permission, and branded Elory launcher.")
