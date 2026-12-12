@@ -390,7 +390,6 @@ jobs:
           set -Eeuo pipefail
           python3 -m py_compile dashboard-android/scripts/apply-phase2-group-c.py
           python3 dashboard-android/scripts/apply-phase2-group-c.py
-
       - name: Repair approved Phase 2 Kotlin indentation before lint
         shell: bash
         env:
